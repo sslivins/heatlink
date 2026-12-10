@@ -628,3 +628,14 @@ set `PROJECT_VER` by hand before running it.
 | `components/hvac_mqtt/` | MQTT bridge + Home Assistant discovery |
 | `components/park/` | off-at-setpoint state machine (pure C++, host-tested); glue in `main/park_ctl.cpp` |
 | `.github/workflows/` | `build.yml`, `create-release.yml` |
+
+## License
+
+Copyright (c) 2026 Stefan Slivinski.
+
+This project is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, modify and share it for personal, hobby, research, educational and other non-commercial purposes. Commercial use, including selling it or selling products or services built on it, is not permitted without a separate commercial license; contact [@sslivins](https://github.com/sslivins).
+
+Third-party components keep their own licenses:
+
+- [ESP-IDF](https://github.com/espressif/esp-idf) and Espressif components (`mqtt`, `mdns`, `led_strip`): Apache-2.0.
+- [cJSON](https://github.com/DaveGamble/cJSON): MIT.
