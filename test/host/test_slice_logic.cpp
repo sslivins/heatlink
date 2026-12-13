@@ -112,7 +112,8 @@ static void test_desired_and_elect() {
     CHECK(desired_of(true, "HEAT") == Mode::Heat);
     CHECK(desired_of(true, "COOL") == Mode::Cool);
     CHECK(desired_of(true, "DRY") == Mode::Cool);
-    CHECK(desired_of(true, "FAN") == Mode::None);
+    CHECK(desired_of(true, "FAN") == Mode::Fan);
+    CHECK(desired_of(false, "FAN") == Mode::None);
     CHECK(desired_of(true, "AUTO") == Mode::None);
     CHECK(desired_of(false, "HEAT") == Mode::None);
 
@@ -136,7 +137,8 @@ static void test_warmup_then_coordinate() {
     run(n, ms, 0, 10);
     CHECK(!n.is_coordinator());
     CHECK(n.directive(Mode::Heat, 10) == Directive::Hold);  // warming up: wait
-    CHECK(n.directive(Mode::None, 10) == Directive::Free);  // FAN/OFF never held
+    CHECK(n.directive(Mode::None, 10) == Directive::Free);  // OFF never held
+    CHECK(n.directive(Mode::Fan, 10) == Directive::Free);   // no state yet: fan runs
     run(n, ms, 10, kWarmupS + 1);
     CHECK(n.is_coordinator());
     CHECK(n.coordinator_uid() == "a");
@@ -590,6 +592,54 @@ static void test_follower_gets_check() {
     CHECK(!f.state().check);
 }
 
+// A FAN room (Mitsubishi: FAN is the cooling side of the outdoor unit) is
+// paused while the unit heats or changes over to heating, runs otherwise, and
+// never claims or extends a turn itself.
+static void test_fan_paused_while_heating() {
+    uint32_t now = 0;
+    // The bug: Master heats, Eric's room runs its fan. The fan is held so
+    // the heating room isn't left in STANDBY.
+    Node n = coordinator(Mode::Heat, Mode::Fan, now);
+    CHECK(n.state().phase == Phase::Run && n.state().mode == Mode::Heat);
+    CHECK(n.directive(Mode::Heat, now) == Directive::Run);
+    CHECK(n.directive(Mode::Fan, now) == Directive::Hold);
+
+    // A held FAN room never asks for a changeover, even with need Yes.
+    Member fan = mem("b", Mode::Fan);
+    fan.need = Need::Yes;
+    run(n, {mem("a", Mode::Heat), fan}, now, now + 3 * kMaxSliceCapS);
+    now += 3 * kMaxSliceCapS;
+    CHECK(n.state().phase == Phase::Run && n.state().mode == Mode::Heat);
+
+    // Heating done and nobody else wants anything: idle, so the fan runs.
+    run(n, {mem("a", Mode::Heat, /*satisfied=*/true), fan}, now, now + 2);
+    now += 2;
+    CHECK(n.state().phase == Phase::Idle);
+    CHECK(n.directive(Mode::Fan, now) == Directive::Free);
+
+    // Cooling turn: the fan runs alongside it.
+    Node c = coordinator(Mode::Cool, Mode::Fan, now);
+    CHECK(c.state().phase == Phase::Run && c.state().mode == Mode::Cool);
+    CHECK(c.directive(Mode::Fan, now) == Directive::Free);
+
+    // Changing over to heating: the fan is off before the heating rooms start.
+    run(c, {mem("a", Mode::Heat), mem("b", Mode::Fan)}, now, now + 2);
+    now += 2;
+    CHECK(c.state().phase == Phase::Changeover && c.state().mode == Mode::Heat);
+    CHECK(c.directive(Mode::Fan, now) == Directive::Hold);
+    // ...but changing over to cooling it keeps running.
+    Node h = coordinator(Mode::Heat, Mode::None, now);
+    run(h, {mem("a", Mode::Cool), mem("b", Mode::Fan)}, now, now + 2);
+    now += 2;
+    CHECK(h.state().phase == Phase::Changeover && h.state().mode == Mode::Cool);
+    CHECK(h.directive(Mode::Fan, now) == Directive::Free);
+
+    // A FAN room alone never starts a turn.
+    Node f = coordinator(Mode::Fan, Mode::Fan, now);
+    CHECK(f.state().phase == Phase::Idle);
+    CHECK(f.directive(Mode::Fan, now) == Directive::Free);
+}
+
 int main() {
     test_config();
     test_desired_and_elect();
@@ -616,6 +666,7 @@ int main() {
     test_leaving_mode_idles_without_need();
     test_late_waiting_room_gets_check();
     test_follower_gets_check();
+    test_fan_paused_while_heating();
     if (g_failures) {
         std::printf("%d slice_logic test(s) FAILED\n", g_failures);
         return 1;

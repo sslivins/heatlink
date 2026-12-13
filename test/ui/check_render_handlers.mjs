@@ -180,6 +180,10 @@ console.log(`member-row render check passed: ${HOSTILE.length} hostile name(s) r
   expect(badge(run, head('a', 'HEAT', { subMode: 'DEFROST' }), { defrost: true }), 'Defrost', 'defrost');
   expect(badge(run, head('a', 'HEAT', { subMode: 'PREHEAT' })), 'Starting…', 'preheat');
   expect(badge(run, head('a', 'OFF')), null, 'off room: no badge');
+  const fanRun = { ...run, members: [...run.members, { uid: 'h', wants: 'fan', need: 'yes', directive: 'hold' }] };
+  expect(badge(fanRun, head('h', 'FAN')), 'Paused', 'fan room paused while the unit heats');
+  expect(tandemNow({ ...heatRun, members: [heatRun.members[0], fanRun.members.at(-1)] }), { s: 'heating' }, 'a paused fan room never claims a turn');
+  expect(badge({ ...fanRun, members: [{ uid: 'h', wants: 'fan', directive: 'free' }] }, head('h', 'FAN')), null, 'running fan: no badge');
   expect(badge(run, { uid: 'z', known: false, offline: true }), 'Offline', 'offline peer');
   const chg = { ...change, settle_s: 180, members: [
     { uid: 'b', wants: 'cool', need: 'yes', directive: 'hold' },
