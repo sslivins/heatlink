@@ -37,13 +37,16 @@ namespace slice {
 /// before the mode can be enabled.
 constexpr int kSliceVersion = 1;
 
-enum class Mode : uint8_t { None, Heat, Cool };
-const char* mode_str(Mode m);               ///< "none" | "heat" | "cool"
-Mode        parse_mode(const std::string& s);
-Mode        other(Mode m);                  ///< Heat<->Cool, None->None
+/// Fan: a head running FAN mode. It never asks for a turn, but Mitsubishi
+/// treats FAN as the cooling side of the outdoor unit: a head that selects
+/// HEAT after it goes to STANDBY. So a FAN head is held while the unit heats.
+enum class Mode : uint8_t { None, Heat, Cool, Fan };
+const char* mode_str(Mode m);               ///< "none" | "heat" | "cool" | "fan"
+Mode        parse_mode(const std::string& s);  ///< heat/cool only; else None
+Mode        other(Mode m);                  ///< Heat<->Cool, else None
 
-/// A head's desired direction: HEAT -> Heat, COOL/DRY -> Cool, anything else
-/// (OFF, FAN, AUTO, unknown) -> None (not scheduled).
+/// A head's desired direction: HEAT -> Heat, COOL/DRY -> Cool, FAN -> Fan,
+/// anything else (OFF, AUTO, unknown) -> None (not scheduled).
 Mode desired_of(bool power_on, const std::string& mode);
 
 enum class Phase : uint8_t { Idle, Run, Changeover };
@@ -129,9 +132,10 @@ std::string elect(const std::vector<Member>& members);
 
 /// What a head should do with its desired mode right now.
 enum class Directive {
-    Free,  ///< not slicing (disabled / lost coordinator / FAN / OFF): normal behaviour
+    Free,  ///< not slicing (disabled / lost coordinator / OFF; FAN outside heating): normal behaviour
     Run,   ///< its mode's slice: run with normal parking
-    Hold,  ///< another slice, a changeover, or waiting to be scheduled: stay parked
+    Hold,  ///< another slice, a changeover, or waiting to be scheduled (FAN: heating or
+           ///< changing over to it): stay parked
 };
 const char* directive_str(Directive d);   ///< "free" | "run" | "hold"
 

@@ -194,8 +194,11 @@ void tick() {
         while (const char* e = s_node.take_event()) evs.push_back(e);
         enabled = s_node.enabled();
         hold = hold_for_locked(power_on, mode, t);
+        // A FAN head never needs a turn, and an air check would power it on
+        // against the heating rooms.
         check = s_node.have_state() && s_node.state().phase != slice::Phase::Changeover &&
-                s_node.state().check;
+                s_node.state().check &&
+                slice::desired_of(power_on, mode) != slice::Mode::Fan;
         term = s_node.max_term();
     }
     if (term > s_saved_term) {

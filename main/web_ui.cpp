@@ -441,9 +441,11 @@ cJSON* park_status_json() {
         // modes, or (while it needs a turn) the latest the running turn can
         // end plus that pause. Null when unknown.
         const slice::Mode wants = ss.members.empty() ? slice::Mode::None : ss.members[0].wants;
+        // A FAN room is paused only while the unit heats; it has no turn to wait for.
+        cJSON_AddBoolToObject(o, "tandem_fan", wants == slice::Mode::Fan);
         bool has_eta = false;
         int64_t eta = 0;
-        if (ss.have_state && wants != slice::Mode::None) {
+        if (ss.have_state && (wants == slice::Mode::Heat || wants == slice::Mode::Cool)) {
             const int64_t el = ss.elapsed_s, settle = ss.cfg.settle_s;
             // A changeover past its settle time is a stale copy of the
             // coordinator's state (it has already moved on): no estimate.

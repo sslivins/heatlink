@@ -283,7 +283,12 @@ on firmware that supports it), the group instead takes turns heating and cooling
   default 3; a safety margin in case the outdoor unit has no restart delay of
   its own). The turn clock pauses during defrost and never switches mid-defrost.
 - Off-at-setpoint is forced on for every head while Tandem is enabled. DRY
-  counts as cooling; OFF and FAN heads are unaffected.
+  counts as cooling; OFF heads are unaffected.
+- **FAN** is the cooling side of the outdoor unit: a FAN head next to a heating
+  head leaves the heating head in standby. So while the outdoor unit heats (or
+  is changing over to heat) a FAN head is **paused** — powered off, still shown
+  as FAN, with no air checks — and its fan restarts when the heat turn ends or a
+  cooling turn starts. A FAN head never asks for a turn of its own.
 - **Auto** works as a heat-to/cool-to range (see below). Turning a waiting head
   on from the IR remote re-parks it.
 - `/api/group/resolve`, `/api/group/sync` and the "switch all zones" prompt are

@@ -11,6 +11,7 @@ const char* mode_str(Mode m) {
     switch (m) {
         case Mode::Heat: return "heat";
         case Mode::Cool: return "cool";
+        case Mode::Fan:  return "fan";
         default:         return "none";
     }
 }
@@ -31,6 +32,7 @@ Mode desired_of(bool power_on, const std::string& mode) {
     if (!power_on) return Mode::None;
     if (mode == "HEAT") return Mode::Heat;
     if (mode == "COOL" || mode == "DRY") return Mode::Cool;
+    if (mode == "FAN") return Mode::Fan;
     return Mode::None;
 }
 
@@ -318,7 +320,8 @@ void Node::schedule(const std::vector<Member>& members, uint32_t dt) {
             for (const auto& m : members) {
                 // A room still reported parked at setpoint (a stale view from
                 // before it was held) doesn't need a turn.
-                if (!m.fresh || m.wants == Mode::None || m.need != Need::Yes || m.satisfied)
+                if (!m.fresh || (m.wants != Mode::Heat && m.wants != Mode::Cool) ||
+                    m.need != Need::Yes || m.satisfied)
                     continue;
                 if (!first || m.uid < first->uid) first = &m;
             }
@@ -409,6 +412,12 @@ void Node::schedule(const std::vector<Member>& members, uint32_t dt) {
 
 Directive Node::directive(Mode wants, uint32_t now_s) const {
     if (!cfg_.enabled || wants == Mode::None) return Directive::Free;
+    if (wants == Mode::Fan) {
+        // Off while the unit heats (and while it changes over to heating, so
+        // the heating rooms never start against a running fan); free otherwise.
+        if (!have_state_ || state_.mode != Mode::Heat) return Directive::Free;
+        return state_.phase == Phase::Idle ? Directive::Free : Directive::Hold;
+    }
     if (!have_state_) return warming_up(now_s) ? Directive::Hold : Directive::Free;
     switch (state_.phase) {
         case Phase::Run:
