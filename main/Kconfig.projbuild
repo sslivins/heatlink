@@ -14,7 +14,7 @@ menu "HeatLink Controller"
             default ""
 
         config WIFI_CONNECT_TIMEOUT_S
-            int "STA connect timeout (s) before falling back to provisioning"
+            int "Initial WiFi wait (s) before starting local control offline"
             default 20
             range 5 120
 

@@ -1224,7 +1224,7 @@ border-radius:20px;background:var(--chip);color:var(--fg-3);border:1px solid var
         <label>Reset by cutting power</label>
         <div class="toggle"><input type="checkbox" id="secPwrRst" onchange="savePowerReset()"><span class="slider" onclick="document.getElementById('secPwrRst').click()"></span></div>
       </div>
-      <div class="hint">Lets anyone who can cut power to this head reset the admin password. Turn off if tenants or guests can reach the breaker; the Home Assistant reset button keeps working.</div>
+      <div class="hint">Five rapid power cuts open a setup network for 15 minutes. Anyone nearby can reset the admin password and change Wi-Fi. Turn off if guests can reach the breaker.</div>
     </div>
 
     <div class="role">
@@ -1579,13 +1579,13 @@ const I18N = { fr: {
   "Some zones did not respond":"Certaines zones n’ont pas répondu",
   "Some zones may still be on. Check the Zones tab.":"Certaines zones sont peut-être encore allumées. Vérifiez l’onglet Zones.",
   "Reset by cutting power":"Réinitialiser en coupant le courant",
-  "Lets anyone who can cut power to this head reset the admin password. Turn off if tenants or guests can reach the breaker; the Home Assistant reset button keeps working.":"Permet à toute personne pouvant couper le courant de cette tête de réinitialiser le mot de passe administrateur. Désactivez-le si des locataires ou invités ont accès au disjoncteur ; le bouton de réinitialisation Home Assistant reste disponible.",
+  "Five rapid power cuts open a setup network for 15 minutes. Anyone nearby can reset the admin password and change Wi-Fi. Turn off if guests can reach the breaker.":"Cinq coupures rapprochées ouvrent un réseau de configuration pendant 15 minutes. Toute personne à proximité peut réinitialiser le mot de passe administrateur et modifier le Wi-Fi. Désactivez cette option si des invités ont accès au disjoncteur.",
   "Limit temperature range":"Limiter la plage de température",
   "Allowed range":"Plage autorisée",
   "The lowest temperature can’t be above the highest.":"La température minimale ne peut pas dépasser la maximale.",
   "Limits must be 16-31 C in 0.5 steps, min not above max":"Limites : 16 à 31 °C par pas de 0,5, minimum pas au-dessus du maximum",
   "Turn off reset by cutting power?":"Désactiver la réinitialisation par coupure de courant ?",
-  "If you forget the admin password, only the Home Assistant reset button will be able to reset it.":"Si vous oubliez le mot de passe administrateur, seul le bouton de réinitialisation Home Assistant pourra le réinitialiser.",
+  "This disables Wi-Fi recovery by power cuts. Home Assistant can still reset the admin password.":"Cette option désactive la récupération du Wi-Fi par coupures de courant. Home Assistant peut toujours réinitialiser le mot de passe administrateur.",
   "Turn off":"Désactiver",
   "Not now":"Plus tard",
   "Save web access":"Enregistrer l’accès web",
@@ -3613,7 +3613,7 @@ async function saveLimits(){
 async function savePowerReset(){
   const on=$('secPwrRst').checked;
   if(!on && !(await uiConfirm({title:'Turn off reset by cutting power?',
-      body:'If you forget the admin password, only the Home Assistant reset button will be able to reset it.',
+      body:'This disables Wi-Fi recovery by power cuts. Home Assistant can still reset the admin password.',
       okText:'Turn off',danger:true}))){ $('secPwrRst').checked=true; return; }
   if(await postPolicy({power_reset:on},null)) authState.pwrRst=on;
   renderPolicy();

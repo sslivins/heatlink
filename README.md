@@ -369,7 +369,11 @@ WiFi can be set at build time (`sdkconfig.defaults.local` / `menuconfig`) or at
 runtime (NVS, via the captive-portal SoftAP). On first boot with no credentials
 the device starts a `heatlink-XXXX` SoftAP (captive portal at
 `http://192.168.4.1/`); pick a network and enter the passphrase, and it saves to
-NVS and reboots into STA mode. The **MQTT broker** is **not baked into the
+NVS and reboots into STA mode. With credentials saved, the head keeps retrying
+even if the router is still booting. After the initial wait (default 20 s),
+local control starts without an IP. A Wi-Fi or DHCP timeout never opens setup.
+
+The **MQTT broker** is **not baked into the
 firmware** by default (open-source builds ship with no broker), so on first boot
 a fresh unit comes up unconfigured and you enter the broker at runtime from the
 web UI (**Settings → MQTT / Home Assistant**), persisted to NVS; saving reboots the
@@ -412,12 +416,19 @@ are not limited.
 5 times, with less than 30 s between cuts** (each time, power it back on and
 cut it again within 30 s). On a head without a battery a power-on reset counts
 as a cut; with a battery, the input dropping out for 2 s or more and coming
-back counts. The Home Assistant **Reset admin password** button does the same
-thing. Either way, for the next **15 minutes** anyone who opens the web UI can
+back counts. For **15 minutes** the head also broadcasts an open `heatlink-XXXX`
+network. Join it and open `http://192.168.4.1/` to use the normal web UI.
+To repair Wi-Fi without changing the admin password, sign in with the existing
+password and use **Settings → Wi-Fi**. Saving a network reboots the head.
+If left alone, the setup network closes automatically. Disable **Reset by
+cutting power** to disable both forms of physical recovery.
+
+The Home Assistant **Reset admin password** button opens only the password
+window, not the setup network. Either way, for **15 minutes** anyone who opens the web UI can
 set a new admin password without logging in; doing so also signs everyone out
 and rotates the API key and revokes integration tokens. The old password keeps working meanwhile, and if no
-new one is set within the window nothing changes. Wi-Fi, MQTT and the
-climate-only password are never touched.
+new one is set within the window nothing changes. Resetting the password
+does not change Wi-Fi, MQTT or the climate-only password.
 
 **One password per outdoor unit.** All heads on an outdoor unit share the admin
 password. A head joins a group (setup, the setup wizard, or **Settings → Outdoor
