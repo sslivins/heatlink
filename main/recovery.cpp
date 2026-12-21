@@ -10,6 +10,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "events.h"
+#include "wifi_manager.h"
 #include "nvs.h"
 
 namespace recovery {
@@ -80,6 +81,7 @@ void power_cut_reset() {
         return;
     }
     trigger(false);
+    wifi::request_recovery();
 }
 
 }  // namespace

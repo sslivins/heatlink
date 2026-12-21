@@ -22,6 +22,9 @@ on:
       - 'test/run_all.mjs'
       - 'main/web/index.html'
       - 'main/web_ui.cpp'
+      - 'main/wifi_*'
+      - 'main/recovery.cpp'
+      - 'main/roam_ctl.cpp'
       - 'openapi.yaml'
       - '.github/workflows/host-tests.yml'
   # No path filter on PRs: this is a required check, so it must always report.
@@ -125,6 +128,11 @@ jobs:
             test/host/test_token_logic.cpp \
             -o token_tests
           ./token_tests
+
+      - name: Build and run Wi-Fi recovery tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -I main test/host/test_wifi_policy.cpp -o wifi_tests
+          ./wifi_tests
 
       - name: Build and run host roaming-policy tests
         shell: bash

@@ -3,7 +3,7 @@
 ///
 /// Adapted from the arctic-sniffer WiFi manager. Credentials are read from NVS
 /// (namespace "wifi", keys "ssid"/"pass"); if absent, the CONFIG_WIFI_*
-/// fallback is used; if that is also empty or STA fails, the device starts a
+/// fallback is used; if that is also empty, the device starts a
 /// SoftAP so the user can provision it.
 
 #pragma once
@@ -68,9 +68,14 @@ int tx_power_max_dbm();
 /// successful NVS write (the value is applied only after it is persisted).
 esp_err_t set_tx_power_dbm(int dbm);
 
-/// Bring up WiFi. Returns ESP_OK once STA is connected with an IP, or
-/// ESP_ERR_NOT_FINISHED when it has fallen back to SoftAP provisioning.
+/// ESP_OK includes a configured station still waiting for IP.
+/// ESP_ERR_NOT_FINISHED means first-run provisioning.
 esp_err_t init();
+
+/// Physical recovery only. May be requested before WiFi init or on battery.
+void request_recovery();
+/// Called by the station's roaming task, including while offline.
+void tick_station();
 
 Mode get_mode();
 bool is_connected();

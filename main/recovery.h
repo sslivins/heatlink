@@ -2,8 +2,8 @@
 /// @brief Admin-password reset procedure (power-cut sequence or HA button).
 ///
 /// Cutting power to the head 5 times, with less than ~30 s between cuts,
-/// clears the admin password and opens a 15-minute window in which a new one
-/// can be set from the web UI (see auth_mgr_recover). Two detection paths so it
+/// opens a 15-minute setup network and admin password recovery window.
+/// The HA button only opens password recovery. Two detection paths so it
 /// works with or without the backup LiPo:
 ///  - no battery: each power cut reboots the head, so a power-on/brownout reset
 ///    at boot counts as a cut;

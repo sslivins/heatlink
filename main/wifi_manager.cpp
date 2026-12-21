@@ -1,7 +1,9 @@
 /// @file wifi_manager.cpp
-/// @brief WiFi STA bring-up + SoftAP provisioning fallback.
+/// @brief WiFi STA bring-up, first-run provisioning and physical recovery.
 
 #include "wifi_manager.h"
+#include "wifi_policy.h"
+#include "ota.h"
 #include "auth_manager.h"
 #include "dns_server.h"
 #include "group_proto.h"
@@ -42,7 +44,6 @@ static const char* TAG = "wifi";
 
 namespace {
 constexpr int kConnectedBit = BIT0;
-constexpr int kFailBit      = BIT1;
 constexpr char kNvsNs[]     = "wifi";
 
 // WiFi transmit power cap (user-tunable, persisted in the "device" NVS
@@ -68,7 +69,8 @@ void apply_tx_power_cap() {
 }
 
 EventGroupHandle_t s_events = nullptr;
-Mode  s_mode = Mode::IDLE;
+std::atomic<Mode> s_mode{Mode::IDLE};
+std::atomic<uint32_t> s_recovery_until_s{0};
 char  s_ip[16] = "0.0.0.0";
 char  s_ap_name[33] = {0};
 char  s_ssid[33] = {0};
@@ -176,17 +178,19 @@ esp_netif_t* s_sta_netif = nullptr;
 esp_timer_handle_t s_link_wd = nullptr;
 
 constexpr int64_t  kLinkWdPeriodUs = 30LL * 1000 * 1000;
-constexpr uint32_t kLinkWdKickS    = 60;
 
 uint32_t uptime_s() { return static_cast<uint32_t>(esp_timer_get_time() / 1000000) + 1; }
 
 void link_watchdog_cb(void*) {
     const uint32_t down = s_down_since_s.load();
-    if (down == 0 || uptime_s() - down < kLinkWdKickS) return;
-    const unsigned long secs = static_cast<unsigned long>(uptime_s() - down);
+    if (!down) return;
+    const uint32_t now = uptime_s();
+    const unsigned long secs = static_cast<unsigned long>(now - down);
     esp_err_t err;
     wifi_ap_record_t ap;
-    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+    const auto action = link_action(down, now, esp_wifi_sta_get_ap_info(&ap) == ESP_OK);
+    if (action == LinkAction::Wait || s_down_since_s.load() != down) return;
+    if (action == LinkAction::RestartDhcp) {
         // Associated but no IP: esp_wifi_connect() would be a no-op, so kick DHCP.
         esp_err_t stop = esp_netif_dhcpc_stop(s_sta_netif);
         err = esp_netif_dhcpc_start(s_sta_netif);
@@ -206,13 +210,13 @@ void link_watchdog_cb(void*) {
 }
 void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        // In provisioning (APSTA) the STA side is only used for scanning; don't
-        // start a reconnect loop against credentials that just failed.
+        // In first-run provisioning the station is only used for scanning.
         if (s_mode != Mode::PROVISIONING) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
         if (s_mode != Mode::PROVISIONING) roam_ctl::on_sta_connected();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         if (s_mode == Mode::PROVISIONING) return;
+        s_mode = Mode::CONNECTING;
         uint32_t expected = 0;
         s_down_since_s.compare_exchange_strong(expected, uptime_s());
         auto* d = static_cast<wifi_event_sta_disconnected_t*>(data);
@@ -235,19 +239,23 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
         s_retries++;
         ESP_LOGW(TAG, "STA disconnected (reason %d, attempt %d)", d ? d->reason : -1, s_retries);
 #if !CONFIG_ESP_WIFI_ENABLE_ROAMING_APP
-        if (s_retries <= 5 || s_mode == Mode::CONNECTED) esp_wifi_connect();
+        esp_wifi_connect();
 #endif
-        if (s_mode == Mode::CONNECTING && s_retries > 5) xEventGroupSetBits(s_events, kFailBit);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         auto* e = static_cast<ip_event_got_ip_t*>(data);
         esp_ip4addr_ntoa(&e->ip_info.ip, s_ip, sizeof(s_ip));
         s_retries = 0;
         s_established = true;
         s_down_since_s.store(0);
+        s_mode = Mode::CONNECTED;
         xEventGroupSetBits(s_events, kConnectedBit);
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+        s_mode = Mode::CONNECTING;
+        uint32_t expected = 0;
+        s_down_since_s.compare_exchange_strong(expected, uptime_s());
     }
 }
-// ── mDNS (called once STA is connected) ────────────────────────────────
+// ── mDNS ──────────────────────────────────────────────────────────────
 // A unique hostname avoids ".local" collisions, but on its own it is not
 // discoverable (nobody knows the suffix to type). So we also advertise a
 // DNS-SD "_http._tcp" service with a unique instance name and TXT metadata —
@@ -405,15 +413,14 @@ esp_err_t portal_finish(httpd_req_t* req) {
     return ESP_OK;
 }
 
-esp_err_t start_provisioning() {
-    s_mode = Mode::PROVISIONING;
-
+void enable_setup_ap() {
     // AP name carries the device_uid so multiple units are distinct and the
     // SoftAP, mDNS hostname and MQTT node all share one suffix.
     std::snprintf(s_ap_name, sizeof(s_ap_name), "%s-%s",
                   CONFIG_MDNS_HOSTNAME, device_uid().c_str());
 
-    esp_netif_create_default_wifi_ap();
+    static esp_netif_t* ap_netif = esp_netif_create_default_wifi_ap();
+    ESP_ERROR_CHECK(ap_netif ? ESP_OK : ESP_ERR_NO_MEM);
 
     wifi_config_t ap = {};
     strlcpy(reinterpret_cast<char*>(ap.ap.ssid), s_ap_name, sizeof(ap.ap.ssid));
@@ -425,6 +432,11 @@ esp_err_t start_provisioning() {
     // APSTA so we can scan for networks while serving the portal.
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
+}
+
+esp_err_t start_provisioning() {
+    s_mode = Mode::PROVISIONING;
+    enable_setup_ap();
     ESP_ERROR_CHECK(esp_wifi_start());
     apply_tx_power_cap();
 
@@ -713,6 +725,35 @@ esp_err_t set_tx_power_dbm(int dbm) {
     return ESP_OK;
 }
 
+void request_recovery() {
+    s_recovery_until_s = uptime_s() + AUTH_RECOVERY_WINDOW_SEC;
+}
+
+void tick_station() {
+    // Confirm once, even if the first lease arrives long after boot. Keep
+    // flash work off the small ESP event-loop stack.
+    static bool confirmed = false;
+    if (!confirmed && (xEventGroupGetBits(s_events) & kConnectedBit)) {
+        ota::mark_valid();
+        confirmed = true;
+    }
+
+    // Only the roaming task toggles AP mode. Use the normal admin UI on
+    // both interfaces, not a second unauthenticated first-run portal.
+    static bool active = false;
+    const bool wanted = setup_for(true, uptime_s(), s_recovery_until_s.load()) == Setup::Recovery;
+    if (wanted == active) return;
+    if (wanted) {
+        enable_setup_ap();
+        ESP_LOGI(TAG, "physical recovery: %s at http://192.168.4.1/", s_ap_name);
+    } else {
+        ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+        s_ap_name[0] = '\0';
+        ESP_LOGI(TAG, "physical recovery AP closed");
+    }
+    active = wanted;
+}
+
 esp_err_t init() {
     s_events = xEventGroupCreate();
     s_name_mtx = xSemaphoreCreateMutex();
@@ -726,9 +767,12 @@ esp_err_t init() {
         WIFI_EVENT, ESP_EVENT_ANY_ID, &on_event, nullptr, nullptr));
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
         IP_EVENT, IP_EVENT_STA_GOT_IP, &on_event, nullptr, nullptr));
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(
+        IP_EVENT, IP_EVENT_STA_LOST_IP, &on_event, nullptr, nullptr));
 
     char ssid[33] = {0}, pass[65] = {0};
-    if (!load_creds(ssid, sizeof(ssid), pass, sizeof(pass))) {
+    const bool configured = load_creds(ssid, sizeof(ssid), pass, sizeof(pass));
+    if (setup_for(configured, uptime_s(), s_recovery_until_s.load()) == Setup::FirstRun) {
         ESP_LOGW(TAG, "no credentials — entering provisioning");
         return start_provisioning();
     }
@@ -753,31 +797,27 @@ esp_err_t init() {
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
+    s_down_since_s = uptime_s();
     ESP_ERROR_CHECK(esp_wifi_start());
     apply_tx_power_cap();
     roam_ctl::disable_app_triggers();
 
     ESP_LOGI(TAG, "connecting to '%s'…", ssid);
+    esp_timer_create_args_t wd = {};
+    wd.callback = &link_watchdog_cb;
+    wd.name = "wifi_wd";
+    ESP_ERROR_CHECK(esp_timer_create(&wd, &s_link_wd));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(s_link_wd, kLinkWdPeriodUs));
     EventBits_t bits = xEventGroupWaitBits(
-        s_events, kConnectedBit | kFailBit, pdFALSE, pdFALSE,
+        s_events, kConnectedBit, pdFALSE, pdFALSE,
         pdMS_TO_TICKS(CONFIG_WIFI_CONNECT_TIMEOUT_S * 1000));
 
-    if (bits & kConnectedBit) {
-        s_mode = Mode::CONNECTED;
-        ESP_LOGI(TAG, "connected, IP %s", s_ip);
-        start_mdns();
-        esp_timer_create_args_t wd = {};
-        wd.callback = &link_watchdog_cb;
-        wd.name = "wifi_wd";
-        if (esp_timer_create(&wd, &s_link_wd) == ESP_OK) esp_timer_start_periodic(s_link_wd, kLinkWdPeriodUs);
-        roam_ctl::start();
-        return ESP_OK;
+    if (!(bits & kConnectedBit)) {
+        ESP_LOGW(TAG, "no IP yet; starting offline and retrying WiFi");
     }
-
-    ESP_LOGW(TAG, "STA connect failed — entering provisioning");
-    esp_wifi_stop();
-    esp_wifi_set_mode(WIFI_MODE_NULL);
-    return start_provisioning();
+    start_mdns();
+    roam_ctl::start();
+    return ESP_OK;
 }
 
 Mode get_mode() { return s_mode; }
@@ -860,9 +900,9 @@ esp_err_t save_credentials(const char* ssid, const char* pass) {
     nvs_handle_t h;
     esp_err_t err = nvs_open(kNvsNs, NVS_READWRITE, &h);
     if (err != ESP_OK) return err;
-    nvs_set_str(h, "ssid", ssid);
-    nvs_set_str(h, "pass", pass);
-    err = nvs_commit(h);
+    err = nvs_set_str(h, "ssid", ssid);
+    if (err == ESP_OK) err = nvs_set_str(h, "pass", pass);
+    if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     return err;
 }

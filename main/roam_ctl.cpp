@@ -176,6 +176,7 @@ void log_report(const roam::Report& r) {
 void task(void*) {
     roam::Policy policy;
     for (;;) {
+        wifi::tick_station();
         vTaskDelay(pdMS_TO_TICKS(kPeriodMs));
         const int64_t t = now_s();
         wifi_ap_record_t ap = {};
@@ -222,7 +223,8 @@ void disable_app_triggers() {
 
 void start() {
     if (s_task) return;
-    xTaskCreate(task, "roam", 4096, nullptr, 2, &s_task);
+    ESP_ERROR_CHECK(xTaskCreate(task, "roam", 4096, nullptr, 2, &s_task) == pdPASS
+                        ? ESP_OK : ESP_ERR_NO_MEM);
 }
 
 void on_sta_connected() {

@@ -500,7 +500,7 @@ extern "C" void app_main() {
         ESP_LOGW(TAG, "WiFi not connected (provisioning) — MQTT/CN105 deferred");
         return;  // pmic_task keeps running; reboot after provisioning.
     }
-    ESP_LOGI(TAG, "WiFi up: %s", wifi::get_ip());
+    if (wifi::is_connected()) ESP_LOGI(TAG, "WiFi up: %s", wifi::get_ip());
 
     // Start SNTP so the activity log gets real wall-clock timestamps. Epochs are
     // stored/served as UTC; the web UI renders them in the browser's local zone,
@@ -519,10 +519,6 @@ extern "C" void app_main() {
                            (ds.last_was_brownout ? ", brownout" : "") + ")";
         events::log(events::Cat::System, events::Actor::System, boot);
     }
-
-    // We reached the network — the running image is healthy. Confirm it so the
-    // bootloader doesn't roll back a freshly-OTA'd slot on the next reset.
-    ota::mark_valid();
 
     // MQTT bridge. Runtime settings (web UI, persisted to NVS) win over the
     // Kconfig fallback. The friendly_name is the MQTT node and HA device label;
